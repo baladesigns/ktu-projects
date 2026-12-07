@@ -1,0 +1,47 @@
+rules_version = '2';
+
+// Paste this whole file into Firebase Console > Firestore Database > Rules > Publish.
+//
+// What it enforces (on the server, so nobody can skip it from the browser):
+//  - One registration number can be linked to ONE phone number, once.
+//  - One phone number can be linked to ONE registration number, once.
+//  - Links can never be edited or deleted by students (only in the console).
+//  - Project details are readable only by logged-in (OTP-verified) users.
+//  - Only the owner's phone number can add or edit project details.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() { return request.auth != null; }
+    function myPhone() { return request.auth.token.phone_number; }
+    function isOwner() { return signedIn() && myPhone() == '+918891554439'; }
+
+    match /registrations/{regNo} {
+      // A missing document is readable (so the app can see it is free).
+      // An existing one is readable only by the phone it is linked to.
+      allow get: if signedIn() && (resource == null || resource.data.phone == myPhone());
+      allow create: if signedIn()
+        && regNo.matches('^[A-Z0-9]{6,15}$')
+        && request.resource.data.keys().hasOnly(['phone', 'createdAt'])
+        && request.resource.data.phone == myPhone()
+        && request.resource.data.createdAt == request.time
+        // the matching phone record must be written in the same batch
+        && getAfter(/databases/$(database)/documents/phones/$(myPhone())).data.regNo == regNo;
+      allow list, update, delete: if false;
+    }
+
+    match /phones/{phone} {
+      allow get: if signedIn() && phone == myPhone();
+      allow create: if signedIn()
+        && phone == myPhone()
+        && request.resource.data.keys().hasOnly(['regNo', 'createdAt'])
+        && request.resource.data.createdAt == request.time
+        && getAfter(/databases/$(database)/documents/registrations/$(request.resource.data.regNo)).data.phone == phone;
+      allow list, update, delete: if false;
+    }
+
+    match /projects/{id} {
+      allow read: if signedIn();
+      allow write: if isOwner();
+    }
+  }
+}
